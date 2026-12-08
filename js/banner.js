@@ -36,17 +36,17 @@ const Banner = {
           {
             id: 1,
             image: "data/home decor/banner1.jpg",
-            alt: "Precision 3D Printed Home Decor, Flashcards & Keychains",
-            title: "Precision 3D Printed Collections",
+            alt: "Handcrafted Custom Home Decor, Tactile Flashcards & Keychains",
+            title: "Bespoke Art & Decor Collections",
             tag: "NEW ARRIVALS · UP TO 45% OFF",
             link: "#products"
           }
         ],
         marquee: [
           "🌱 100% Eco-Friendly Biodegradable PLA",
-          "⚡ Precision 0.16mm Layer 3D Printing",
+          "⚡ Precision 0.16mm Layer Craftsmanship",
           "🔥 LAUNCH SALE: Up to 50% OFF All Collections",
-          "✨ Custom 3D Printing on Demand (WhatsApp Us)"
+          "✨ Bespoke Custom Orders on Demand (WhatsApp Us)"
         ],
         autoplay: true,
         interval: 4500

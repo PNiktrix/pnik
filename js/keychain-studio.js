@@ -21,13 +21,13 @@
 const KeychainStudio = (() => {
   /* ── State ── */
   const state = {
-    text:          '',          // Empty initially — placeholder 'Add your name' shown in input
-    fontKey:       'helvetiker',
-    shape:         'contour',   // 'contour' | 'pill' | 'tag' | 'hex'
+    text:          '',          // Empty by default, placeholder shows "Add your name…"
+    fontKey:       'bubbly',    // Bubbly style font
+    shape:         'contour',   // Ultra-tight bubble contour
     textStyle:     'embossed',  // 'embossed' | 'flush' | 'engraved'
-    baseColor:     '#1A1A1A',   // Black
-    textColor:     '#D4AF37',   // Gold
-    charm:         'none',      // 'none' | 'flower' | 'heart' | 'star' | 'crown' | 'paw' | 'bolt' | 'music'
+    baseColor:     '#FFFFFF',   // White base
+    textColor:     '#F48FB1',   // Pink lettering
+    charm:         'flower',    // Flower / Daisy charm
     charmColor:    '#FBC02D',   // Yellow
     holePos:       'left',      // 'left' | 'top' | 'right' | 'none'
     sizePreset:    'standard',  // 'compact' (55mm) | 'standard' (75mm) | 'large' (95mm)
@@ -39,7 +39,7 @@ const KeychainStudio = (() => {
   const FONTS_DATA = {};
   let _scene, _camera, _renderer;
   let _container, _canvasWrap;
-  let _baseMesh, _textMesh, _charmMesh, _ringMesh;
+  let _baseMesh, _textMesh, _outlineMesh, _charmMesh, _ringMesh;
   let _isDragging = false;
   let _prevMouse = { x: 0, y: 0 };
   let _rot = { x: 0.32, y: -0.22 };
@@ -89,6 +89,7 @@ const KeychainStudio = (() => {
     _rebuildMesh();
 
     _isInitialized = true;
+    _setupFirstTimeGlow();
     console.log('[KeychainStudio] Initialized successfully with text:', state.text);
   }
 
@@ -353,6 +354,7 @@ const KeychainStudio = (() => {
     // Clean up existing meshes
     if (_baseMesh)  { _scene.remove(_baseMesh);  _baseMesh.geometry.dispose(); }
     if (_textMesh)  { _scene.remove(_textMesh);  _textMesh.geometry.dispose(); }
+    if (_outlineMesh) { _scene.remove(_outlineMesh); _outlineMesh.geometry.dispose(); }
     if (_charmMesh) { _scene.remove(_charmMesh); _charmMesh.geometry.dispose(); }
     if (_ringMesh)  { _scene.remove(_ringMesh);  _ringMesh.geometry.dispose(); }
 
@@ -430,6 +432,42 @@ const KeychainStudio = (() => {
         _textMesh = new THREE.Mesh(tGeo, textMat);
         _textMesh.castShadow = true;
         _scene.add(_textMesh);
+
+        // ── 1b. White outline mesh — slightly larger duplicate behind text
+        try {
+          const outlineExtra = 1.2; // extra bevel to form outline thickness
+          const oGeo = new THREE.TextGeometry(textRaw || 'A', {
+            font: font,
+            size: 20,
+            height: totalDepth * 0.3,
+            curveSegments: 10,
+            bevelEnabled: true,
+            bevelThickness: 0.1,
+            bevelSize: 0.12 + outlineExtra,
+            bevelSegments: 3,
+          });
+          oGeo.computeBoundingBox();
+          const oRawW = Math.max(oGeo.boundingBox.max.x - oGeo.boundingBox.min.x, 1);
+          const oSf = (targetLength * 0.70) / oRawW;
+          oGeo.applyMatrix4(new THREE.Matrix4().makeScale(oSf, oSf, 1));
+          oGeo.computeBoundingBox();
+          const oBB = oGeo.boundingBox;
+          const oCx = (oBB.min.x + oBB.max.x) * 0.5;
+          const oCy = (oBB.min.y + oBB.max.y) * 0.5;
+          const oCz = (oBB.min.z + oBB.max.z) * 0.5;
+          oGeo.translate(-oCx + textShiftX, -oCy, -oCz + textZCenter - 0.5);
+
+          const outlineMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(state.baseColor),
+            roughness: 0.5,
+            metalness: 0.05,
+          });
+          _outlineMesh = new THREE.Mesh(oGeo, outlineMat);
+          _outlineMesh.castShadow = true;
+          _scene.add(_outlineMesh);
+        } catch (oe) {
+          console.warn('[KeychainStudio] Outline mesh error:', oe);
+        }
       } catch (e) {
         console.warn('[KeychainStudio] TextGeometry error:', e);
       }
@@ -753,6 +791,7 @@ const KeychainStudio = (() => {
         sw.classList.add('active');
         state.baseColor = sw.dataset.color;
         if (_baseMesh) _baseMesh.material.color.set(state.baseColor);
+        if (_outlineMesh) _outlineMesh.material.color.set(state.baseColor);
       });
     });
 
@@ -789,6 +828,7 @@ const KeychainStudio = (() => {
       state.baseColor = state.textColor;
       state.textColor = temp;
       if (_baseMesh) _baseMesh.material.color.set(state.baseColor);
+      if (_outlineMesh) _outlineMesh.material.color.set(state.baseColor);
       if (_textMesh) {
         _textMesh.material.color.set(state.textColor);
         const isGold = state.textColor.toLowerCase() === '#d4af37' || state.textColor.toLowerCase() === '#ffd700';
@@ -860,6 +900,112 @@ const KeychainStudio = (() => {
     });
   }
 
+  /* ══════════════════════════════════════════════════════════
+     ALIVE BUTTONS & GOLDEN SPARK BORDER ANIMATION
+     Triggers when visitor views Keychain Studio for the first time.
+     Creates a snake light wave followed by alive breathing golden sparks.
+  ══════════════════════════════════════════════════════════ */
+  let _hasTriggeredGlow = false;
+
+  function triggerButtonGlow() {
+    const tabs = Array.from(document.querySelectorAll('.kc-subtabs .kc-subtab'));
+    const input = document.getElementById('kcTextInput');
+    if (!tabs.length && !input) return;
+
+    // 1. Golden spark line actively tracing the text input
+    if (input) {
+      input.classList.add('kc-input-alive');
+    }
+
+    // 2. Snake light traveling across the 5 buttons
+    const snakeDelay = 160; // ms per tab
+    const rounds = 2;       // 2 swift snake sweeps across the 5 buttons
+    let step = 0;
+    const totalSteps = tabs.length * rounds;
+
+    const snakeInterval = setInterval(() => {
+      const activeIdx = step % tabs.length;
+      tabs.forEach((t, i) => {
+        if (i === activeIdx) {
+          t.classList.add('kc-tab-snake-active');
+        } else {
+          t.classList.remove('kc-tab-snake-active');
+        }
+      });
+      step++;
+
+      if (step >= totalSteps) {
+        clearInterval(snakeInterval);
+        // Clear snake class from all buttons
+        tabs.forEach(t => t.classList.remove('kc-tab-snake-active'));
+
+        // Put all buttons in "alive" golden spark state so they feel alive for sometime
+        tabs.forEach(t => t.classList.add('kc-spark-alive'));
+
+        // Let them feel alive for ~4.5 seconds, then gracefully fade out
+        setTimeout(() => {
+          stopAliveAnimation();
+        }, 4500);
+      }
+    }, snakeDelay);
+
+    function stopAliveAnimation() {
+      clearInterval(snakeInterval);
+      tabs.forEach(t => {
+        t.classList.remove('kc-tab-snake-active');
+        t.classList.remove('kc-spark-alive');
+      });
+      if (input) input.classList.remove('kc-input-alive');
+    }
+
+    // If user clicks any button or interacts with input, immediately transition to normal
+    tabs.forEach(t => t.addEventListener('click', stopAliveAnimation, { once: true }));
+    if (input) {
+      input.addEventListener('focus', stopAliveAnimation, { once: true });
+      input.addEventListener('input', stopAliveAnimation, { once: true });
+    }
+  }
+
+  function _setupFirstTimeGlow() {
+    const sec = document.getElementById('keychainStudioSection');
+    if (!sec) return;
+
+    const runOnce = () => {
+      if (_hasTriggeredGlow) return;
+      _hasTriggeredGlow = true;
+      setTimeout(triggerButtonGlow, 350);
+    };
+
+    // If section is visible right now in viewport, run
+    if (!sec.classList.contains('hidden')) {
+      const rect = sec.getBoundingClientRect();
+      if (rect.top < window.innerHeight && rect.bottom > 0) {
+        runOnce();
+        return;
+      }
+    }
+
+    // When splash screen finishes
+    window.addEventListener('pniktrix:splash_done', () => {
+      if (!sec.classList.contains('hidden')) {
+        runOnce();
+      }
+    }, { once: true });
+
+    // IntersectionObserver when user scrolls to it
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting && !_hasTriggeredGlow && !sec.classList.contains('hidden')) {
+            observer.disconnect();
+            runOnce();
+          }
+        });
+      }, { threshold: 0.15 });
+      observer.observe(sec);
+    }
+  }
+
   function show() {
     const sec = document.getElementById('keychainStudioSection');
     if (!sec) return;
@@ -868,6 +1014,10 @@ const KeychainStudio = (() => {
     setTimeout(() => {
       _onResize();
       if (!_isInitialized) init('keychainStudioSection');
+      if (!_hasTriggeredGlow) {
+        _hasTriggeredGlow = true;
+        setTimeout(triggerButtonGlow, 350);
+      }
     }, 150);
   }
 
@@ -876,5 +1026,5 @@ const KeychainStudio = (() => {
     sec?.classList.add('hidden');
   }
 
-  return { init, show, hide, orderViaWhatsApp, getState: () => ({ ...state }) };
+  return { init, show, hide, triggerButtonGlow, orderViaWhatsApp, getState: () => ({ ...state }) };
 })();

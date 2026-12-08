@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <meta name="description" content="Pniktrix — Precision 3D Printed Home Decor, Tactile Flashcards, Keychains & Custom Orders. 100% Eco-Friendly Biodegradable PLA."/>
+  <meta name="description" content="Pniktrix — Handcrafted Custom Home Decor, Tactile Flashcards & Personalized Keychains. Made by you. Loved by them."/>
   <meta name="theme-color" content="#1a1a1a"/>
-  <title>Pniktrix — 3D Prints, Decor, Flashcards & Keychains</title>
+  <title>Pniktrix — Custom Decor, Flashcards & Keychains</title>
 
   <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
@@ -36,11 +36,7 @@
       <div class="splash-logo">
         <span class="splash-p">P</span><span class="splash-rest">NIKTRIX</span>
       </div>
-      <div class="splash-pills">
-        <span class="pill" style="animation-delay:.3s">✦ Precision 3D Printed</span>
-        <span class="pill" style="animation-delay:.5s">♻ 100% Eco-Friendly PLA</span>
-        <span class="pill" style="animation-delay:.7s">✨ Custom 3D Orders</span>
-      </div>
+      <p class="splash-tagline">Made by you. Loved by them.</p>
       <div class="splash-line"></div>
     </div>
   </div>
@@ -55,7 +51,7 @@
     <div class="header-inner">
       <a href="#" class="logo" id="logoLink">
         <span class="logo-name">PNIKTRIX</span>
-        <span class="logo-sub">3D Studio &amp; Decor</span>
+        <span class="logo-sub">Studio &amp; Decor</span>
       </a>
 
       <!-- Filter icon sits right next to brand name -->
@@ -69,7 +65,7 @@
       </button>
 
       <div class="header-search">
-        <input type="text" id="searchInput" placeholder="Search 3D decor, flashcards, keychains…" autocomplete="off"/>
+        <input type="text" id="searchInput" placeholder="Search decor, flashcards, keychains…" autocomplete="off"/>
         <button class="search-btn" aria-label="Search">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
         </button>
@@ -93,7 +89,7 @@
     <div class="drawer-overlay" id="filterOverlay"></div>
     <div class="drawer-panel filter-panel">
       <div class="drawer-head">
-        <h3>Filter 3D Items</h3>
+        <h3>Filter Items</h3>
         <button class="close-x" id="closeFilter">&times;</button>
       </div>
       <div class="filter-drawer-body">
@@ -102,7 +98,7 @@
           <select id="catFilter"><option value="">All Categories</option></select>
         </div>
         <div class="fd-group">
-          <label>3D Print Type</label>
+          <label>Type / Style</label>
           <select id="typeFilter"><option value="">All Types</option></select>
         </div>
         <div class="fd-group">
@@ -155,7 +151,7 @@
             <span class="cat-emoji">🎴</span> Flashcards <span class="cat-count" id="countFlashcards">0</span>
           </button>
           <button class="cat-pill cat-pill-keychain" id="keychainStudioTabBtn" data-cat="Keychains">
-            <span class="cat-emoji">🔑</span> 3D Keychains (₹99 Maker) <span class="custom-badge" style="background:#128c7e;color:#fff">MAKER</span>
+            <span class="cat-emoji">🔑</span> Custom Keychains (₹99 Maker) <span class="custom-badge" style="background:#128c7e;color:#fff">MAKER</span>
           </button>
           <button class="cat-pill cat-pill-sale" data-cat="sale">
             <span class="cat-emoji">🔥</span> On Sale <span class="cat-count" id="countSale">0</span>
@@ -173,12 +169,10 @@
           <!-- Studio Header -->
           <div class="kc-header">
             <div class="kc-header-badges">
-              <span class="kc-pill-badge">⚡ 3D Keychain Maker</span>
               <span class="kc-pill-price">₹99 only</span>
-              <span class="kc-pill-badge">📱 Design & Order in Seconds</span>
+              <span class="kc-pill-badge">⚡ Custom Keychain Studio</span>
             </div>
-            <h2>Design Your Custom 3D Keychain</h2>
-            <p>Type your name, pick dual-color filaments, preview in 360° 3D and order via WhatsApp — all for just <strong>₹99</strong>!</p>
+            <p class="kc-subhead">Made by you. Loved by them.</p>
           </div>
 
           <div class="kc-studio-grid">
@@ -222,11 +216,11 @@
                 <div class="kc-group">
                   <label>Typography Style (5 Fonts)</label>
                   <div class="kc-btn-grid kc-grid-fonts">
-                    <button class="kc-font-btn active" data-font="helvetiker">
+                    <button class="kc-font-btn" data-font="helvetiker">
                       <span class="kc-btn-title">Modern Bold</span>
                       <span class="kc-btn-sub">Helvetiker</span>
                     </button>
-                    <button class="kc-font-btn" data-font="bubbly">
+                    <button class="kc-font-btn active" data-font="bubbly">
                       <span class="kc-btn-title">Bubbly Rounded</span>
                       <span class="kc-btn-sub">Sophia Style</span>
                     </button>
@@ -254,8 +248,8 @@
                     <button id="kcSwapColors" class="kc-swap-btn" title="Swap colors">🔄 Swap Base &amp; Text</button>
                   </div>
                   <div class="kc-swatch-row" id="kcBaseSwatches">
-                    <button class="kc-swatch active" data-color="#1A1A1A" style="background:#1A1A1A" title="Black"></button>
-                    <button class="kc-swatch" data-color="#FFFFFF" style="background:#FFFFFF;border-color:#ccc" title="White"></button>
+                    <button class="kc-swatch" data-color="#1A1A1A" style="background:#1A1A1A" title="Black"></button>
+                    <button class="kc-swatch active" data-color="#FFFFFF" style="background:#FFFFFF;border-color:#ccc" title="White"></button>
                     <button class="kc-swatch" data-color="#808080" style="background:#808080" title="Grey"></button>
                     <button class="kc-swatch" data-color="#C0C0C0" style="background:#C0C0C0" title="Silver"></button>
                     <button class="kc-swatch" data-color="#D32F2F" style="background:#D32F2F" title="Red"></button>
@@ -286,11 +280,11 @@
                     <button class="kc-swatch" data-color="#2E7D32" style="background:#2E7D32" title="Green"></button>
                     <button class="kc-swatch" data-color="#FBC02D" style="background:#FBC02D" title="Yellow"></button>
                     <button class="kc-swatch" data-color="#F57C00" style="background:#F57C00" title="Orange"></button>
-                    <button class="kc-swatch" data-color="#F48FB1" style="background:#F48FB1" title="Pink"></button>
+                    <button class="kc-swatch active" data-color="#F48FB1" style="background:#F48FB1" title="Pink"></button>
                     <button class="kc-swatch" data-color="#7B1FA2" style="background:#7B1FA2" title="Purple"></button>
                     <button class="kc-swatch" data-color="#E8BEAC" style="background:#E8BEAC" title="Skin"></button>
                     <button class="kc-swatch" data-color="#F3EFE0" style="background:#F3EFE0;border-color:#dcd7c9" title="Natural"></button>
-                    <button class="kc-swatch active" data-color="#D4AF37" style="background:linear-gradient(135deg, #ffd700, #b8860b)" title="Gold"></button>
+                    <button class="kc-swatch" data-color="#D4AF37" style="background:linear-gradient(135deg, #ffd700, #b8860b)" title="Gold"></button>
                     <button class="kc-swatch" data-color="#B87333" style="background:#B87333" title="Metallic Copper"></button>
                     <button class="kc-swatch" data-color="#E5E4E2" style="background:#E5E4E2;border-color:#d0d0ce" title="Marble"></button>
                     <button class="kc-swatch" data-color="#C19A6B" style="background:#C19A6B" title="Wood"></button>
@@ -358,7 +352,7 @@
                 </div>
 
                 <div class="kc-group">
-                  <label>3D Text Print Style</label>
+                  <label>Text Surface Style</label>
                   <div class="kc-btn-grid kc-btn-grid-3">
                     <button class="kc-style-btn active" data-style="embossed">
                       <span class="kc-btn-title">Raised (+1.4mm)</span>
@@ -381,11 +375,11 @@
                 <div class="kc-group">
                   <label>Attach Decorative Charm (Side Icon)</label>
                   <div class="kc-btn-grid kc-grid-charms">
-                    <button class="kc-charm-btn active" data-charm="none">
+                    <button class="kc-charm-btn" data-charm="none">
                       <span class="kc-btn-title">None</span>
                       <span class="kc-btn-sub">Text Only</span>
                     </button>
-                    <button class="kc-charm-btn" data-charm="flower">
+                    <button class="kc-charm-btn active" data-charm="flower">
                       <span class="kc-btn-title">🌸 Flower</span>
                       <span class="kc-btn-sub">Daisy (Sophia Style)</span>
                     </button>
@@ -461,24 +455,23 @@
                   <span>Order via WhatsApp — ₹99 🔑</span>
                 </button>
               </div>
-              <p class="kc-help-note">💡 Type your name → pick colors → tap order. We'll 3D print & ship it to you!</p>
 
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Custom 3D Print Studio Section (For custom orders) -->
+      <!-- Custom Studio Section (For custom orders) -->
       <section id="customOrderSection" class="custom-order-section hidden">
         <div class="custom-studio-card">
           <div class="custom-header">
-            <h2>Custom 3D Printing Studio</h2>
-            <p>Looking for a custom name keychain, bespoke wall plaque, glowing lithophane, or your own 3D model (STL) printed? Configure your order and message us directly on WhatsApp.</p>
+            <h2>Bespoke Custom Studio</h2>
+            <p>Looking for a custom name keychain, bespoke wall plaque, glowing lithophane, or your own custom model? Configure your order and message us directly on WhatsApp.</p>
           </div>
           <div class="custom-grid">
             <div class="custom-form">
               <div class="custom-form-group">
-                <label>1. Select Item to 3D Print</label>
+                <label>1. Select Item to Customize</label>
                 <div class="custom-type-pills" id="customTypeSelector">
                   <div class="type-choice active" data-type="Personalized Name Keychain" data-icon="🔑">
                     <span class="type-choice-icon">🔑</span>
@@ -548,7 +541,7 @@
             <!-- Live Summary Card -->
             <div class="custom-preview-card">
               <span class="cp-badge">✦ Instant Live Spec</span>
-              <h3 class="cp-title" id="cpPreviewTitle">Custom 3D Print Order</h3>
+              <h3 class="cp-title" id="cpPreviewTitle">Custom Order</h3>
               <div class="cp-specs">
                 <div class="cp-row"><span class="cp-label">Item</span><span class="cp-val" id="cpValType">Personalized Name Keychain</span></div>
                 <div class="cp-row"><span class="cp-label">Custom Text</span><span class="cp-val" id="cpValText">Alex</span></div>
@@ -561,7 +554,7 @@
                 <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>
                 Order via WhatsApp
               </button>
-              <p style="text-align:center;font-size:.74rem;color:var(--gray);margin-top:10px">Quotes usually shared within 1 hour · 3D files welcome</p>
+              <p style="text-align:center;font-size:.74rem;color:var(--gray);margin-top:10px">Quotes usually shared within 1 hour · Custom files welcome</p>
             </div>
           </div>
         </div>
@@ -573,14 +566,14 @@
           <span id="productCount" class="product-count"></span>
         </div>
         <div id="productsGrid" class="products-grid"></div>
-        <p id="noResults" class="no-results hidden">No prints match your filters.</p>
+        <p id="noResults" class="no-results hidden">No items match your filters.</p>
       </section>
 
       <!-- Contact -->
       <section id="contact" class="contact-section">
         <div class="contact-inner">
           <h2>Get in Touch</h2>
-          <p>Questions about our prints? We're here to help.</p>
+          <p>Questions about our creations? We're here to help.</p>
           <div class="contact-methods">
             <div class="contact-card">
               <span class="contact-icon">📱</span>
@@ -612,20 +605,20 @@
         <div class="footer-grid">
           <div class="footer-brand">
             <span class="logo-name">PNIKTRIX</span>
-            <p>Precision 3D printed decor, tactile flashcards &amp; custom keychains. 100% Eco-Friendly Biodegradable PLA.<br/>Ships across India.</p>
+            <p>Handcrafted bespoke decor, tactile flashcards &amp; personalized keychains.<br/>Made by you. Loved by them. Ships across India.</p>
           </div>
           <div>
             <h5>Shop</h5>
             <ul>
               <li><a href="#products">Home Decor</a></li>
               <li><a href="#products">Tactile Flashcards</a></li>
-              <li><a href="#products">3D Keychains</a></li>
+              <li><a href="#products">Custom Keychains</a></li>
               <li><a href="#customOrderSection">Custom Orders</a></li>
             </ul>
           </div>
           <div>
             <h5>Support</h5>
-            <ul><li><a href="#contact">Shipping Info</a></li><li><a href="#contact">Custom Printing FAQ</a></li><li><a href="#contact">Returns</a></li></ul>
+            <ul><li><a href="#contact">Shipping Info</a></li><li><a href="#contact">Custom Order FAQ</a></li><li><a href="#contact">Returns</a></li></ul>
           </div>
           <div>
             <h5>Follow</h5>
@@ -713,7 +706,7 @@
 
             <!-- Specs grid -->
             <div class="dp-specs">
-              <div class="dp-spec"><span class="dp-spec-label">3D Type</span><span id="detailType"></span></div>
+              <div class="dp-spec"><span class="dp-spec-label">Craft Type</span><span id="detailType"></span></div>
               <div class="dp-spec"><span class="dp-spec-label">Material</span><span id="detailMaterial"></span></div>
               <div class="dp-spec"><span class="dp-spec-label">Finish</span><span id="detailFinish"></span></div>
               <div class="dp-spec">

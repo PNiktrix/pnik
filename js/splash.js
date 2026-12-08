@@ -10,13 +10,6 @@ const Splash = {
   _ctx:       null,
 
   init() {
-    // If already seen in this session, hide immediately without delay
-    if (sessionStorage.getItem('pniktrix_splashed')) {
-      const el = document.getElementById('splashScreen');
-      el?.remove();
-      return;
-    }
-
     this._canvas = document.getElementById('splashCanvas');
     if (!this._canvas) return;
     this._ctx    = this._canvas.getContext('2d');
@@ -30,8 +23,8 @@ const Splash = {
     splashEl?.addEventListener('touchstart', () => this._hide(), { passive: true });
 
     window.addEventListener('resize', () => this._resize());
-    // Max duration: 1100ms (fast & engaging)
-    setTimeout(() => this._hide(), 1100);
+    // Auto-hide after 1800ms
+    setTimeout(() => this._hide(), 1800);
   },
 
   _resize() {
@@ -84,6 +77,7 @@ const Splash = {
     setTimeout(() => {
       if (this._raf) cancelAnimationFrame(this._raf);
       el?.remove();
+      window.dispatchEvent(new CustomEvent('pniktrix:splash_done'));
     }, 450);
   },
 };

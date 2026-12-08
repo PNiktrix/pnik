@@ -34,7 +34,7 @@ function renderGrid(products) {
   const counter = document.getElementById('productCount');
   if (!grid) return;
 
-  if (counter) counter.textContent = `${products.length} 3D item${products.length !== 1 ? 's' : ''}`;
+  if (counter) counter.textContent = `${products.length} item${products.length !== 1 ? 's' : ''}`;
 
   if (!products.length) {
     grid.innerHTML = '';
@@ -47,7 +47,7 @@ function renderGrid(products) {
     const isSale = p.originalPrice && p.originalPrice > p.price;
     const disc = isSale ? (p.discountPercent || Math.round(((p.originalPrice - p.price) / p.originalPrice) * 100)) : 0;
     const savings = isSale ? (p.originalPrice - p.price) : 0;
-    const catLabel = p.mainCategory || p.category || '3D Print';
+    const catLabel = p.mainCategory || p.category || 'Custom Craft';
 
     return `
     <article
@@ -69,7 +69,7 @@ function renderGrid(products) {
       </div>
       <div class="card-body">
         <h3 class="card-name">${p.name}</h3>
-        <p class="card-meta">${p.type || '3D Print'} · ${p.finish || 'Eco PLA'}</p>
+        <p class="card-meta">${p.type || 'Custom Craft'} · ${p.finish || 'Eco PLA'}</p>
         <div class="card-price-row">
           <span class="card-price">${Utils.formatPrice(p.price)}</span>
           ${isSale ? `
@@ -451,20 +451,20 @@ function _initCustomOrderStudio() {
     const msg = [
       `Hello Pniktrix! 🚀`,
       ``,
-      `I would like to place a Custom 3D Print order:`,
+      `I would like to place a Custom Order:`,
       `• *Item Type:* ${state.type}`,
       `• *Custom Text/Name:* ${state.text || 'N/A'}`,
       `• *Filament Colour:* ${state.color}`,
       `• *Material:* ${state.material}`,
       `• *Approximate Size:* ${state.size}`,
-      state.notes ? `• *Special Requests / 3D File Link:* ${state.notes}` : ``,
+      state.notes ? `• *Special Requests / Reference Link:* ${state.notes}` : ``,
       ``,
       `Could you please share the estimate and timeline? Thank you!`
     ].filter(Boolean).join('\n');
 
     const url = `https://wa.me/${Config.WHATSAPP}?text=${encodeURIComponent(msg)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
-    Utils.toast('Opening WhatsApp with your custom 3D order…');
+    Utils.toast('Opening WhatsApp with your custom order…');
   });
 
   updatePreview();

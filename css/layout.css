@@ -47,6 +47,21 @@
   vertical-align: bottom;
   padding-bottom: .4rem;
 }
+
+
+.splash-tagline {
+  font-family: var(--fb);
+  font-size: clamp(1.05rem, 3.2vw, 1.45rem);
+  font-weight: 500;
+  letter-spacing: 2px;
+  color: var(--gold);
+  margin-top: 14px;
+  margin-bottom: 24px;
+  text-align: center;
+  opacity: 0;
+  animation: fadeIn 0.9s ease forwards;
+  animation-delay: 0.3s;
+}
 .splash-pills {
   display: flex;
   gap: 12px;

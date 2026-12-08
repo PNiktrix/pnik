@@ -3,17 +3,17 @@
     {
       "id": 1,
       "image": "data/home decor/banner1.jpg",
-      "alt": "Precision 3D Printed Home Decor, Flashcards & Keychains",
-      "title": "Precision 3D Printed Collections",
+      "alt": "Handcrafted Custom Home Decor, Tactile Flashcards & Keychains",
+      "title": "Bespoke Art & Decor Collections",
       "tag": "NEW ARRIVALS · UP TO 45% OFF",
       "link": "#products"
     },
     {
       "id": 2,
       "image": "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=1280&h=400&fit=crop&q=85",
-      "alt": "Parametric 3D Keychain Maker — Design Your Own for ₹99",
-      "title": "Design Your Own 3D Keychain",
-      "tag": "ONLY ₹99 · DUAL-COLOR 3MF",
+      "alt": "Custom Keychain Maker — Personalized for ₹99",
+      "title": "Personalized Keychains for ₹99",
+      "tag": "ONLY ₹99 · DUAL-COLOR STYLES",
       "link": "#keychainStudio"
     },
     {
@@ -28,11 +28,11 @@
   "autoplay": true,
   "interval": 4500,
   "marquee": [
-    "🔑 Design Your Own 3D Keychain for Just ₹99 (Download .3MF & WhatsApp)",
+    "🔑 Personalized Keychains for Just ₹99 (Order via WhatsApp)",
     "🌱 100% Eco-Friendly Biodegradable PLA",
-    "⚡ Precision 0.16mm Layer 3D Printing",
+    "⚡ Precision 0.16mm Layer Craftsmanship",
     "🔥 LAUNCH SALE: Up to 50% OFF All Collections",
-    "✨ Custom 3D Printing on Demand (Order via WhatsApp)",
+    "✨ Bespoke Custom Orders on Demand (Order via WhatsApp)",
     "✦ Free Delivery Across India Above ₹1,499",
     "📦 Ships in 2–4 Business Days"
   ]
