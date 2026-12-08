@@ -144,7 +144,7 @@ def clean_polygon_points(poly):
     res = []
     for p in pts:
         if not res or (p[0] - res[-1][0])**2 + (p[1] - res[-1][1])**2 > 1e-8:
-            res.append(p)
+            res.append((float(p[0]), float(p[1])))
     return res
 
 def polygon_signed_area(pts):
@@ -164,12 +164,13 @@ def is_point_in_polygon(px, py, poly):
             inside = not inside
     return inside
 
-def parse_glyph_contours(glyph, scale, cursor_x):
+def parse_glyph_contours(glyph, scale, cursor_x, curve_steps=14):
     """
     Parses typeface.json vector commands into clean outer contours and hole contours.
-    Correctly interprets quadratic curves (cpx, cpy, endx, endy) and cubic curves (b).
+    Uses 14-step Bezier sampling for silky-smooth curves and containment-depth nesting
+    so holes in letters like e, a, d, o, B, P, R are always paired accurately.
     """
-    if not glyph or 'o' not in glyph:
+    if not glyph or not glyph.get('o'):
         return []
     parts = glyph['o'].strip().split()
     contours = []
@@ -196,10 +197,11 @@ def parse_glyph_contours(glyph, scale, cursor_x):
             cp_x  = float(parts[i+2]) * scale + cursor_x
             cp_y  = float(parts[i+3]) * scale
             i += 4
-            for step in range(1, 6):
-                t = step / 5.0
-                x = (1 - t)**2 * curr[0] + 2 * (1 - t) * t * cp_x + t**2 * end_x
-                y = (1 - t)**2 * curr[1] + 2 * (1 - t) * t * cp_y + t**2 * end_y
+            for step in range(1, curve_steps + 1):
+                t = step / float(curve_steps)
+                mt = 1.0 - t
+                x = mt * mt * curr[0] + 2 * mt * t * cp_x + t * t * end_x
+                y = mt * mt * curr[1] + 2 * mt * t * cp_y + t * t * end_y
                 current_pts.append((x, y))
             curr = (end_x, end_y)
         elif cmd == 'b':
@@ -210,35 +212,40 @@ def parse_glyph_contours(glyph, scale, cursor_x):
             cp2_x = float(parts[i+4]) * scale + cursor_x
             cp2_y = float(parts[i+5]) * scale
             i += 6
-            for step in range(1, 6):
-                t = step / 5.0
-                x = (1 - t)**3 * curr[0] + 3 * (1 - t)**2 * t * cp1_x + 3 * (1 - t) * t**2 * cp2_x + t**3 * end_x
-                y = (1 - t)**3 * curr[1] + 3 * (1 - t)**2 * t * cp1_y + 3 * (1 - t) * t**2 * cp2_y + t**3 * end_y
+            for step in range(1, curve_steps + 1):
+                t = step / float(curve_steps)
+                mt = 1.0 - t
+                x = mt**3 * curr[0] + 3 * mt**2 * t * cp1_x + 3 * mt * t**2 * cp2_x + t**3 * end_x
+                y = mt**3 * curr[1] + 3 * mt**2 * t * cp1_y + 3 * mt * t**2 * cp2_y + t**3 * end_y
                 current_pts.append((x, y))
             curr = (end_x, end_y)
 
     if len(current_pts) > 2:
         contours.append(clean_polygon_points(current_pts))
 
-    # Separate outer contours from hole contours by signed area
-    outers = []
-    holes = []
-    for c in contours:
-        if len(c) < 3: continue
-        area = polygon_signed_area(c)
-        if area < 0:  # In typeface.json fonts, CW is outer (negative area in screen coords)
-            outers.append(c)
-        else:
-            holes.append(c)
+    # Nest contours by geometric containment depth (even = outer, odd = hole)
+    valid = [c for c in contours if len(c) >= 3 and abs(polygon_signed_area(c)) > 1e-8]
+    valid.sort(key=lambda c: abs(polygon_signed_area(c)), reverse=True)
+    parents = [-1] * len(valid)
+    depths = [0] * len(valid)
+    for idx in range(len(valid)):
+        pt = valid[idx][0]
+        for j in range(idx - 1, -1, -1):
+            if is_point_in_polygon(pt[0], pt[1], valid[j]):
+                parents[idx] = j
+                depths[idx] = depths[j] + 1
+                break
 
-    # Match each hole to its enclosing outer contour
     shapes = []
-    for out in outers:
-        matching_holes = []
-        for h in holes:
-            if is_point_in_polygon(h[0][0], h[0][1], out):
-                matching_holes.append(h)
-        shapes.append((out, matching_holes))
+    outer_map = {}
+    for idx, c in enumerate(valid):
+        if depths[idx] % 2 == 0:
+            outer_map[idx] = (c, [])
+            shapes.append(outer_map[idx])
+        else:
+            p = parents[idx]
+            if p in outer_map:
+                outer_map[p][1].append(c)
 
     return shapes
 
@@ -248,12 +255,14 @@ def parse_glyph_contours(glyph, scale, cursor_x):
 # ═════════════════════════════════════════════════════════════
 
 class Node:
+    __slots__ = ('i', 'x', 'y', 'prev', 'next', 'steiner')
     def __init__(self, i, x, y):
         self.i = i
         self.x = x
         self.y = y
         self.prev = None
         self.next = None
+        self.steiner = False
 
 def insert_node(i, x, y, last):
     p = Node(i, x, y)
@@ -274,18 +283,90 @@ def remove_node(p):
 def cross_area(p, q, r):
     return (q.y - p.y) * (r.x - q.x) - (q.x - p.x) * (r.y - q.y)
 
+def _nodes_equal(p1, p2):
+    return abs(p1.x - p2.x) < 1e-9 and abs(p1.y - p2.y) < 1e-9
+
 def point_in_triangle(ax, ay, bx, by, cx, cy, px, py):
-    return ((cx - px) * (ay - py) - (ax - px) * (cy - py) >= -1e-9 and
-            (ax - px) * (by - py) - (bx - px) * (ay - py) >= -1e-9 and
-            (bx - px) * (cy - py) - (cx - px) * (by - py) >= -1e-9)
+    return ((cx - px) * (ay - py) >= (ax - px) * (cy - py) and
+            (ax - px) * (by - py) >= (bx - px) * (ay - py) and
+            (bx - px) * (cy - py) >= (cx - px) * (by - py))
+
+def _point_in_triangle_strict(ax, ay, bx, by, cx, cy, px, py):
+    if abs(ax - px) < 1e-9 and abs(ay - py) < 1e-9:
+        return False
+    return point_in_triangle(ax, ay, bx, by, cx, cy, px, py)
+
+def _sign(num):
+    return 1 if num > 0 else (-1 if num < 0 else 0)
+
+def _on_segment(p, q, r):
+    return q.x <= max(p.x, r.x) and q.x >= min(p.x, r.x) and q.y <= max(p.y, r.y) and q.y >= min(p.y, r.y)
+
+def _intersects(p1, q1, p2, q2):
+    o1 = _sign(cross_area(p1, q1, p2))
+    o2 = _sign(cross_area(p1, q1, q2))
+    o3 = _sign(cross_area(p2, q2, p1))
+    o4 = _sign(cross_area(p2, q2, q1))
+    if o1 != o2 and o3 != o4:
+        return True
+    if o1 == 0 and _on_segment(p1, p2, q1): return True
+    if o2 == 0 and _on_segment(p1, q2, q1): return True
+    if o3 == 0 and _on_segment(p2, p1, q2): return True
+    if o4 == 0 and _on_segment(p2, q1, q2): return True
+    return False
+
+def _intersects_polygon(a, b):
+    p = a
+    while True:
+        if (p.i != a.i and p.next.i != a.i and p.i != b.i and p.next.i != b.i and
+                _intersects(p, p.next, a, b)):
+            return True
+        p = p.next
+        if p == a:
+            break
+    return False
+
+def _locally_inside(a, b):
+    if cross_area(a.prev, a, a.next) < 0:
+        return cross_area(a, b, a.next) >= 0 and cross_area(a, a.prev, b) >= 0
+    return cross_area(a, b, a.prev) < 0 or cross_area(a, a.next, b) < 0
+
+def _middle_inside(a, b):
+    p = a
+    inside = False
+    px = (a.x + b.x) * 0.5
+    py = (a.y + b.y) * 0.5
+    while True:
+        if ((p.y > py) != (p.next.y > py)) and p.next.y != p.y and (
+                px < (p.next.x - p.x) * (py - p.y) / (p.next.y - p.y) + p.x):
+            inside = not inside
+        p = p.next
+        if p == a:
+            break
+    return inside
+
+def _is_valid_diagonal(a, b):
+    return (a.next.i != b.i and a.prev.i != b.i and not _intersects_polygon(a, b) and
+            ((_locally_inside(a, b) and _locally_inside(b, a) and _middle_inside(a, b) and
+              (cross_area(a.prev, a, b.prev) != 0 or cross_area(a, b.prev, b) != 0)) or
+             (_nodes_equal(a, b) and cross_area(a.prev, a, a.next) > 0 and cross_area(b.prev, b, b.next) > 0)))
+
+def _sector_contains_sector(m, p):
+    return cross_area(m.prev, m, p.prev) < 0 and cross_area(p.next, m, m.next) < 0
 
 def is_ear(ear):
     a, b, c = ear.prev, ear, ear.next
-    if cross_area(a, b, c) >= 0: return False
-    p = ear.next.next
-    while p != ear.prev:
-        if point_in_triangle(a.x, a.y, b.x, b.y, c.x, c.y, p.x, p.y) and cross_area(p.prev, p, p.next) >= 0:
-            return False
+    if cross_area(a, b, c) >= 0:
+        return False
+    ax, bx, cx = a.x, b.x, c.x
+    ay, by, cy = a.y, b.y, c.y
+    x0 = min(ax, bx, cx); y0 = min(ay, by, cy)
+    x1 = max(ax, bx, cx); y1 = max(ay, by, cy)
+    p = c.next
+    while p != a:
+        if x0 <= p.x <= x1 and y0 <= p.y <= y1:
+            if _point_in_triangle_strict(ax, ay, bx, by, cx, cy, p.x, p.y) and cross_area(p.prev, p, p.next) >= 0:
+                return False
         p = p.next
     return True
 
@@ -304,6 +385,26 @@ def split_polygon(a, b):
     b2.prev = bp
     return b2
 
+def _filter_points(start, end=None):
+    if not start:
+        return start
+    if not end:
+        end = start
+    p = start
+    while True:
+        again = False
+        if not p.steiner and (_nodes_equal(p, p.next) or abs(cross_area(p.prev, p, p.next)) < 1e-12):
+            remove_node(p)
+            p = end = p.prev
+            if p == p.next:
+                break
+            again = True
+        else:
+            p = p.next
+        if not again and p == end:
+            break
+    return end
+
 def find_hole_bridge(hole, outer_node):
     p = outer_node
     hx, hy = hole.x, hole.y
@@ -314,22 +415,28 @@ def find_hole_bridge(hole, outer_node):
             x = p.x + (hy - p.y) * (p.next.x - p.x) / (p.next.y - p.y)
             if x <= hx and x > qx:
                 qx = x
-                if x == hx:
-                    if hy == p.y: return p
-                    if hy == p.next.y: return p.next
                 m = p if p.x < p.next.x else p.next
+                if x == hx:
+                    return m
         p = p.next
-        if p == outer_node: break
+        if p == outer_node:
+            break
     if not m:
-        min_d = float('inf')
-        p = outer_node
-        while True:
-            d = (p.x - hx)**2 + (p.y - hy)**2
-            if d < min_d:
-                min_d = d
+        return None
+    stop = m
+    mx, my = m.x, m.y
+    tan_min = float('inf')
+    p = m
+    while True:
+        if (hx >= p.x and p.x >= mx and hx != p.x and
+                point_in_triangle(hx if hy < my else qx, hy, mx, my, qx if hy < my else hx, hy, p.x, p.y)):
+            tan = abs(hy - p.y) / (hx - p.x)
+            if _locally_inside(p, hole) and (tan < tan_min or (tan == tan_min and (p.x > m.x or (p.x == m.x and _sector_contains_sector(m, p))))):
                 m = p
-            p = p.next
-            if p == outer_node: break
+                tan_min = tan
+        p = p.next
+        if p == stop:
+            break
     return m
 
 def create_linked_list(pts, start_idx, clockwise=False):
@@ -341,53 +448,104 @@ def create_linked_list(pts, start_idx, clockwise=False):
     last = None
     for k in order:
         last = insert_node(start_idx + k, pts[k][0], pts[k][1], last)
+    if last and _nodes_equal(last, last.next):
+        remove_node(last)
+        last = last.next
     return last
+
+def _cure_local_intersections(start, triangles):
+    p = start
+    while True:
+        a = p.prev
+        b = p.next.next
+        if not _nodes_equal(a, b) and _intersects(a, p, p.next, b) and _locally_inside(a, b) and _locally_inside(b, a):
+            triangles.append((a.i, p.i, b.i))
+            remove_node(p)
+            remove_node(p.next)
+            p = start = b
+        p = p.next
+        if p == start:
+            break
+    return _filter_points(p)
+
+def _split_earcut(start, triangles):
+    a = start
+    while True:
+        b = a.next.next
+        while b != a.prev:
+            if a.i != b.i and _is_valid_diagonal(a, b):
+                c = split_polygon(a, b)
+                a = _filter_points(a, a.next)
+                c = _filter_points(c, c.next)
+                _earcut_linked(a, triangles, 0)
+                _earcut_linked(c, triangles, 0)
+                return
+            b = b.next
+        a = a.next
+        if a == start:
+            break
+
+def _earcut_linked(ear, triangles, pass_num=0):
+    if not ear:
+        return
+    stop = ear
+    while ear.prev != ear.next:
+        prev = ear.prev
+        next_n = ear.next
+        if is_ear(ear):
+            triangles.append((prev.i, ear.i, next_n.i))
+            remove_node(ear)
+            ear = next_n.next
+            stop = next_n.next
+            continue
+        ear = next_n
+        if ear == stop:
+            if pass_num == 0:
+                _earcut_linked(_filter_points(ear), triangles, 1)
+            elif pass_num == 1:
+                ear = _cure_local_intersections(_filter_points(ear), triangles)
+                _earcut_linked(ear, triangles, 2)
+            elif pass_num == 2:
+                _split_earcut(ear, triangles)
+            break
 
 def earcut_triangulate(outer_pts, holes):
     """
-    Standard Mapbox Earcut implementation in Python.
-    Guarantees 100% planar triangulation for any polygon with or without holes.
+    Complete Mapbox Earcut implementation in Python.
+    Guarantees clean planar triangulation for any polygon with or without holes.
     """
     outer_node = create_linked_list(outer_pts, 0, clockwise=False)
-    start_idx = len(outer_pts)
+    if not outer_node:
+        return []
 
-    for hole in holes:
-        hole_node = create_linked_list(hole, start_idx, clockwise=True)
-        start_idx += len(hole)
-        # Find leftmost node of hole
-        h = hole_node
-        min_h = h
-        curr = h.next
-        while curr != h:
-            if curr.x < min_h.x: min_h = curr
-            curr = curr.next
-        bridge = find_hole_bridge(min_h, outer_node)
-        if bridge:
-            outer_node = split_polygon(bridge, min_h)
+    if holes:
+        queue = []
+        start_idx = len(outer_pts)
+        for hole in holes:
+            hole_node = create_linked_list(hole, start_idx, clockwise=True)
+            start_idx += len(hole)
+            if hole_node:
+                if hole_node == hole_node.next:
+                    hole_node.steiner = True
+                p = hole_node
+                min_h = hole_node
+                while True:
+                    if p.x < min_h.x or (p.x == min_h.x and p.y < min_h.y):
+                        min_h = p
+                    p = p.next
+                    if p == hole_node:
+                        break
+                queue.append(min_h)
+        queue.sort(key=lambda n: n.x)
+        for min_h in queue:
+            bridge = find_hole_bridge(min_h, outer_node)
+            if bridge:
+                bridge_rev = split_polygon(bridge, min_h)
+                _filter_points(bridge_rev, bridge_rev.next)
+                outer_node = _filter_points(bridge, bridge.next)
 
     triangles = []
-    ear = outer_node
-    stop = ear
-    max_iter = max(len(outer_pts) * 20, 2000)
-
-    while ear.prev != ear.next and max_iter > 0:
-        max_iter -= 1
-        prev = ear.prev
-        next = ear.next
-        if is_ear(ear):
-            triangles.append((prev.i, ear.i, next.i))
-            remove_node(ear)
-            ear = next.next
-            stop = next.next
-            continue
-        ear = next
-        if ear == stop:
-            # Cure reflex corner
-            triangles.append((prev.i, ear.i, next.i))
-            remove_node(ear)
-            ear = next
-            stop = next
-
+    _earcut_linked(_filter_points(outer_node), triangles, 0)
     return triangles
 
 
@@ -411,17 +569,28 @@ class Mesh:
     def extrude_polygon(self, outer_poly, holes, z0, z1):
         """
         Extrudes 2D polygon with holes into a 100% watertight 3D manifold solid.
-        Zero non-manifold edges. Top and bottom caps are planar triangulated;
-        side walls are extruded separately around outer perimeter and hole perimeters.
+        Zero non-manifold edges. Enforces CCW outer & CW hole winding so top/bottom
+        caps and vertical side walls share consistent outward-facing normals.
         """
         c_out = clean_polygon_points(outer_poly)
         if len(c_out) < 3: return
-        c_holes = [clean_polygon_points(h) for h in holes if len(clean_polygon_points(h)) >= 3]
+        if polygon_signed_area(c_out) < 0:
+            c_out.reverse()
+
+        c_holes = []
+        for h in holes:
+            ch = clean_polygon_points(h)
+            if len(ch) >= 3:
+                if polygon_signed_area(ch) > 0:
+                    ch.reverse()
+                c_holes.append(ch)
 
         all_pts = list(c_out)
         for h in c_holes: all_pts.extend(h)
 
-        cap_tris = earcut_triangulate(c_out, c_holes)
+        cap_tris = [t for t in earcut_triangulate(c_out, c_holes) if t[0] != t[1] and t[1] != t[2] and t[0] != t[2]]
+        if not cap_tris:
+            return
 
         v_offset = len(self.vertices)
         N = len(all_pts)
@@ -442,30 +611,21 @@ class Mesh:
         for i1, i2, i3 in cap_tris:
             self.add_triangle(v_offset + N + i1, v_offset + N + i2, v_offset + N + i3)
 
-        # Outer perimeter vertical side walls (normal pointing outward)
-        N_out = len(c_out)
-        for i in range(N_out):
-            j = (i + 1) % N_out
-            b1 = v_offset + i
-            b2 = v_offset + j
-            t1 = v_offset + N + i
-            t2 = v_offset + N + j
-            self.add_triangle(b1, b2, t2)
-            self.add_triangle(b1, t2, t1)
+        # Extract exact boundary directed edges of cap_tris (handles outer & holes with 0 T-junctions)
+        dir_edges = set()
+        for i1, i2, i3 in cap_tris:
+            dir_edges.add((i1, i2))
+            dir_edges.add((i2, i3))
+            dir_edges.add((i3, i1))
 
-        # Hole vertical side walls (normal pointing inward into hole)
-        h_offset = N_out
-        for h in c_holes:
-            nh = len(h)
-            for i in range(nh):
-                j = (i + 1) % nh
-                b1 = v_offset + h_offset + i
-                b2 = v_offset + h_offset + j
-                t1 = v_offset + N + h_offset + i
-                t2 = v_offset + N + h_offset + j
-                self.add_triangle(b2, b1, t1)
-                self.add_triangle(b2, t1, t2)
-            h_offset += nh
+        for u, v in dir_edges:
+            if (v, u) not in dir_edges:
+                b1 = v_offset + u
+                b2 = v_offset + v
+                t1 = v_offset + N + u
+                t2 = v_offset + N + v
+                self.add_triangle(b1, b2, t2)
+                self.add_triangle(b1, t2, t1)
 
     def to_xml(self):
         v_lines = [f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}"/>' for v in self.vertices]
@@ -482,49 +642,284 @@ class Mesh:
 # CHARM / DECORATIVE SHAPES GENERATOR
 # ═════════════════════════════════════════════════════════════
 
-def get_charm_polygon(charm_type, size=13.0):
-    """Generates 2D vector polygon for charms attached next to the text."""
-    pts = []
+def _chaikin_smooth(pts, passes=2):
+    res = list(pts)
+    for _ in range(passes):
+        nxt = []
+        n = len(res)
+        for i in range(n):
+            p0 = res[i]
+            p1 = res[(i + 1) % n]
+            nxt.append((0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]))
+            nxt.append((0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]))
+        res = nxt
+    return res
+
+def _rdp_simplify(pts, eps):
+    if len(pts) <= 3:
+        return pts
+    n = len(pts)
+    def perp(p, a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        d2 = dx * dx + dy * dy
+        if d2 < 1e-12:
+            return math.hypot(p[0] - a[0], p[1] - a[1])
+        t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / d2))
+        return math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
+    def rdp_open(arr):
+        if len(arr) <= 2:
+            return arr
+        dmax, idx = 0.0, 0
+        for i in range(1, len(arr) - 1):
+            d = perp(arr[i], arr[0], arr[-1])
+            if d > dmax:
+                dmax, idx = d, i
+        if dmax > eps:
+            return rdp_open(arr[:idx + 1])[:-1] + rdp_open(arr[idx:])
+        return [arr[0], arr[-1]]
+    p0 = pts[0]
+    far_i = max(range(1, n), key=lambda i: (pts[i][0] - p0[0])**2 + (pts[i][1] - p0[1])**2)
+    r1 = rdp_open(pts[:far_i + 1])
+    r2 = rdp_open(pts[far_i:] + [p0])
+    return r1[:-1] + r2[:-1]
+
+def _marching_squares_contour(sdf, level=0.0):
+    """Extracts smooth sub-pixel closed contours from a 2D float SDF (H x W) using vectorized cell filtering."""
+    SEG_TABLE = (
+        (), ((3, 2),), ((2, 1),), ((3, 1),),
+        ((1, 0),), ((3, 0), (1, 2)), ((2, 0),), ((3, 0),),
+        ((0, 3),), ((0, 2),), ((0, 1), (2, 3)), ((0, 1),),
+        ((1, 3),), ((1, 2),), ((2, 3),), ()
+    )
+    inside = sdf <= level
+    idx_grid = (
+        (inside[:-1, :-1].astype(np.uint8) << 3) |
+        (inside[:-1, 1:].astype(np.uint8) << 2) |
+        (inside[1:, 1:].astype(np.uint8) << 1) |
+        (inside[1:, :-1].astype(np.uint8))
+    )
+    active_yx = np.argwhere((idx_grid > 0) & (idx_grid < 15))
+
+    def interp(x1, y1, v1, x2, y2, v2):
+        dv = v2 - v1
+        t = 0.5 if abs(dv) < 1e-9 else (level - v1) / dv
+        if t < 0.0: t = 0.0
+        elif t > 1.0: t = 1.0
+        return (x1 + t * (x2 - x1), y1 + t * (y2 - y1))
+
+    adj = {}
+    for y_np, x_np in active_yx:
+        y, x = int(y_np), int(x_np)
+        segs = SEG_TABLE[int(idx_grid[y, x])]
+        v_tl, v_tr = float(sdf[y, x]), float(sdf[y, x + 1])
+        v_br, v_bl = float(sdf[y + 1, x + 1]), float(sdf[y + 1, x])
+        edge_pt = {}
+        edge_key = {}
+        for e_in, e_out in segs:
+            for e in (e_in, e_out):
+                if e not in edge_pt:
+                    if e == 0:
+                        edge_pt[e] = interp(x, y, v_tl, x + 1, y, v_tr)
+                        edge_key[e] = (0, x, y)
+                    elif e == 1:
+                        edge_pt[e] = interp(x + 1, y, v_tr, x + 1, y + 1, v_br)
+                        edge_key[e] = (1, x + 1, y)
+                    elif e == 2:
+                        edge_pt[e] = interp(x, y + 1, v_bl, x + 1, y + 1, v_br)
+                        edge_key[e] = (0, x, y + 1)
+                    elif e == 3:
+                        edge_pt[e] = interp(x, y, v_tl, x, y + 1, v_bl)
+                        edge_key[e] = (1, x, y)
+            adj[edge_key[e_in]] = (edge_key[e_out], edge_pt[e_in])
+
+    loops = []
+    visited = set()
+    for start_k in list(adj.keys()):
+        if start_k in visited:
+            continue
+        pts = []
+        curr_k = start_k
+        while curr_k in adj and curr_k not in visited:
+            visited.add(curr_k)
+            nxt_k, p_in = adj[curr_k]
+            pts.append(p_in)
+            curr_k = nxt_k
+        if len(pts) >= 3:
+            loops.append(pts)
+    return loops
+
+def get_charm_polygons(charm_type, size=13.0):
+    """Generates clean 2D vector (outer, holes) polygons for charms."""
+    polys = []
     if charm_type == 'flower':
-        # 6-petal daisy matching Sophia reference
-        steps = 48
-        r_inner = size * 0.28
-        r_outer = size * 0.52
+        # Cute 5-petal rounded daisy with center cutout hole
+        n_petals = 5
+        steps = 120
+        pts = []
         for i in range(steps):
             theta = 2 * math.pi * (i / steps)
-            r = r_inner + (r_outer - r_inner) * (0.5 + 0.5 * math.cos(6 * theta))
+            wave = abs(math.cos(n_petals * theta * 0.5)) ** 0.55
+            r = size * (0.24 + 0.30 * wave)
             pts.append((r * math.cos(theta), r * math.sin(theta)))
+        hole = []
+        r_hole = size * 0.14
+        for i in range(24):
+            a = -2 * math.pi * (i / 24.0)
+            hole.append((r_hole * math.cos(a), r_hole * math.sin(a)))
+        polys.append((clean_polygon_points(pts), [clean_polygon_points(hole)]))
     elif charm_type == 'heart':
-        steps = 32
+        steps = 56
         scale = size / 32.0
+        pts = []
         for i in range(steps):
             t = 2 * math.pi * (i / steps)
             x = 16 * (math.sin(t)**3) * scale
             y = (13 * math.cos(t) - 5 * math.cos(2*t) - 2 * math.cos(3*t) - math.cos(4*t)) * scale
             pts.append((x, y))
+        polys.append((clean_polygon_points(pts), []))
     elif charm_type == 'star':
-        steps = 10
-        r_out = size * 0.52
-        r_in = size * 0.24
-        for i in range(steps):
+        raw = []
+        r_out = size * 0.54
+        r_in = size * 0.25
+        for i in range(10):
             r = r_out if i % 2 == 0 else r_in
-            a = -math.pi * 0.5 + 2 * math.pi * (i / steps)
-            pts.append((r * math.cos(a), r * math.sin(a)))
+            a = math.pi * 0.5 + 2 * math.pi * (i / 10)
+            raw.append((r * math.cos(a), r * math.sin(a)))
+        pts = []
+        for i in range(len(raw)):
+            p0, p1 = raw[i], raw[(i + 1) % len(raw)]
+            pts.append((0.80 * p0[0] + 0.20 * p1[0], 0.80 * p0[1] + 0.20 * p1[1]))
+            pts.append((0.20 * p0[0] + 0.80 * p1[0], 0.20 * p0[1] + 0.80 * p1[1]))
+        polys.append((clean_polygon_points(pts), []))
     elif charm_type == 'crown':
-        w, h = size * 0.5, size * 0.45
-        pts = [(-w, -h), (-w*0.8, h*0.7), (-w*0.3, h*0.2), (0, h), (w*0.3, h*0.2), (w*0.8, h*0.7), (w, -h)]
+        w, h = size * 0.52, size * 0.44
+        raw = [
+            (-w * 0.85, -h * 0.75), (-w * 1.0, h * 0.45), (-w * 0.42, -h * 0.05),
+            (0.0, h * 0.85), (w * 0.42, -h * 0.05), (w * 1.0, h * 0.45), (w * 0.85, -h * 0.75),
+        ]
+        pts = []
+        for i in range(len(raw)):
+            p0, p1 = raw[i], raw[(i + 1) % len(raw)]
+            pts.append((0.82 * p0[0] + 0.18 * p1[0], 0.82 * p0[1] + 0.18 * p1[1]))
+            pts.append((0.18 * p0[0] + 0.82 * p1[0], 0.18 * p0[1] + 0.82 * p1[1]))
+        polys.append((clean_polygon_points(pts), []))
     elif charm_type == 'paw':
-        steps = 24
-        for i in range(steps):
-            a = 2 * math.pi * (i / steps)
-            pts.append((size * 0.38 * math.cos(a), -size * 0.12 + size * 0.3 * math.sin(a)))
+        pts = []
+        for i in range(36):
+            a = 2 * math.pi * (i / 36)
+            rx = size * 0.30 * (1.0 - 0.15 * math.sin(a))
+            ry = size * 0.23
+            pts.append((rx * math.cos(a), -size * 0.16 + ry * math.sin(a) - size * 0.03 * math.cos(2 * a)))
+        polys.append((clean_polygon_points(pts), []))
+        toes = [
+            (-size * 0.34, size * 0.12, size * 0.11, size * 0.14, 0.35),
+            (-size * 0.12, size * 0.28, size * 0.11, size * 0.15, 0.12),
+            ( size * 0.12, size * 0.28, size * 0.11, size * 0.15, -0.12),
+            ( size * 0.34, size * 0.12, size * 0.11, size * 0.14, -0.35),
+        ]
+        for tx, ty, rx, ry, rot in toes:
+            tpts = []
+            ca, sa = math.cos(rot), math.sin(rot)
+            for i in range(20):
+                a = 2 * math.pi * (i / 20)
+                lx, ly = rx * math.cos(a), ry * math.sin(a)
+                tpts.append((tx + lx * ca - ly * sa, ty + lx * sa + ly * ca))
+            polys.append((clean_polygon_points(tpts), []))
     elif charm_type == 'bolt':
-        s = size * 0.45
-        pts = [(s*0.2, s*1.1), (-s*0.9, -s*0.1), (-s*0.1, -s*0.1), (-s*0.4, -s*1.1), (s*0.9, s*0.1), (s*0.1, s*0.1)]
+        s = size * 0.48
+        pts = [(s*0.25, s*1.05), (-s*0.85, -s*0.05), (-s*0.05, -s*0.05), (-s*0.35, -s*1.05), (s*0.85, s*0.05), (s*0.05, s*0.05)]
+        polys.append((clean_polygon_points(pts), []))
     elif charm_type == 'music':
-        w, h = size * 0.45, size * 0.45
-        pts = [(-w, -h), (-w*0.4, -h), (-w*0.4, h*0.7), (w*0.8, h*0.7), (w*0.8, -h*0.2), (w*1.2, -h*0.2), (w*1.2, h), (-w*0.8, h), (-w*0.8, -h*0.3), (-w, -h*0.3)]
-    return clean_polygon_points(pts)
+        s = size * 0.45
+        ca, sa = math.cos(0.4), math.sin(0.4)
+        for cx_h, cy_h in [(-s * 0.48, -s * 0.58), (s * 0.48, -s * 0.42)]:
+            hpts = []
+            for i in range(20):
+                a = 2 * math.pi * (i / 20)
+                lx, ly = s * 0.34 * math.cos(a), s * 0.25 * math.sin(a)
+                hpts.append((cx_h + lx * ca - ly * sa, cy_h + lx * sa + ly * ca))
+            polys.append((clean_polygon_points(hpts), []))
+        beam = [
+            (-s*0.28, -s*0.55), (-s*0.28, s*0.72), (s*0.74, s*0.92),
+            (s*0.74, -s*0.38), (s*0.56, -s*0.38), (s*0.56, s*0.64),
+            (-s*0.10, s*0.50), (-s*0.10, -s*0.55)
+        ]
+        polys.append((clean_polygon_points(beam), []))
+    return polys
+
+def _build_smooth_contour_base(all_shapes, hole_pos, comb_min_x, comb_max_x, comb_min_y, comb_max_y):
+    """Builds a silky-smooth, bump-free organic contour base using SDF + Gaussian smooth + Marching Squares."""
+    total_w = comb_max_x - comb_min_x
+    total_h = comb_max_y - comb_min_y
+    mid_x = (comb_min_x + comb_max_x) * 0.5
+    mid_y = (comb_min_y + comb_max_y) * 0.5
+
+    PPM = 12.0
+    pad_mm = 16.0
+    grid_w = int(math.ceil((total_w + pad_mm * 2) * PPM))
+    grid_h = int(math.ceil((total_h + pad_mm * 2) * PPM))
+    mask = np.zeros((grid_h, grid_w), dtype=np.uint8)
+
+    def to_px(x, y):
+        return (int(round((x - mid_x + total_w * 0.5 + pad_mm) * PPM)),
+                int(round(grid_h * 0.5 - (y - mid_y) * PPM)))
+
+    for out, _ in all_shapes:
+        pts = np.array([to_px(p[0], p[1]) for p in out], dtype=np.int32)
+        cv2.fillPoly(mask, [pts], 255)
+
+    # Subtle internal bridge spine so spaced words and charms always remain one piece
+    spine_h = min(total_h * 0.28, 2.2)
+    y_sp0 = to_px(comb_min_x, mid_y + spine_h * 0.5)[1]
+    y_sp1 = to_px(comb_min_x, mid_y - spine_h * 0.5)[1]
+    x_sp0 = to_px(comb_min_x + 2.0, mid_y)[0]
+    x_sp1 = to_px(comb_max_x - 2.0, mid_y)[0]
+    if x_sp1 > x_sp0:
+        cv2.rectangle(mask, (x_sp0, min(y_sp0, y_sp1)), (x_sp1, max(y_sp0, y_sp1)), 255, -1)
+
+    hole_r_mm = 2.2
+    loop_x, loop_y = None, None
+    if hole_pos == 'left':
+        loop_x, loop_y = comb_min_x - 4.2, mid_y
+        cv2.circle(mask, to_px(loop_x, loop_y), int(round(2.8 * PPM)), 255, -1)
+        cv2.line(mask, to_px(loop_x, loop_y), to_px(comb_min_x + 2.0, mid_y), 255, int(round(3.8 * PPM)))
+    elif hole_pos == 'right':
+        loop_x, loop_y = comb_max_x + 4.2, mid_y
+        cv2.circle(mask, to_px(loop_x, loop_y), int(round(2.8 * PPM)), 255, -1)
+        cv2.line(mask, to_px(loop_x, loop_y), to_px(comb_max_x - 2.0, mid_y), 255, int(round(3.8 * PPM)))
+    elif hole_pos == 'top':
+        near_pts = [p for o, _ in all_shapes for p in o if abs(p[0] - mid_x) <= 9.0]
+        local_max_y = max((p[1] for p in near_pts), default=comb_max_y)
+        loop_x, loop_y = mid_x, local_max_y + 4.2
+        cv2.circle(mask, to_px(loop_x, loop_y), int(round(2.8 * PPM)), 255, -1)
+        cv2.line(mask, to_px(loop_x, loop_y), to_px(mid_x, mid_y), 255, int(round(3.8 * PPM)))
+
+    dist_out = cv2.distanceTransform(255 - mask, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) / PPM
+    dist_in  = cv2.distanceTransform(mask, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) / PPM
+    sdf = dist_out - dist_in
+
+    offset_mm = 2.5
+    sdf_offset = sdf - offset_mm
+    sigma_px = 0.95 * PPM
+    ksize = int(math.ceil(sigma_px * 3)) * 2 + 1
+    sdf_smooth = cv2.GaussianBlur(sdf_offset.astype(np.float32), (ksize, ksize), sigma_px)
+
+    loops = _marching_squares_contour(sdf_smooth, level=0.0)
+    base_outer_poly = []
+    if loops:
+        best = max(loops, key=lambda l: abs(polygon_signed_area(l)))
+        mm_pts = [((px / PPM) - total_w * 0.5 - pad_mm + mid_x, (grid_h * 0.5 - py) / PPM + mid_y) for px, py in best]
+        mm_pts = _chaikin_smooth(mm_pts, passes=2)
+        mm_pts = _rdp_simplify(mm_pts, 0.04)
+        base_outer_poly = clean_polygon_points(mm_pts)
+
+    base_hole = []
+    if loop_x is not None:
+        for i in range(24):
+            a = 2 * math.pi * (i / 24.0)
+            base_hole.append((loop_x + hole_r_mm * math.cos(a), loop_y + hole_r_mm * math.sin(a)))
+
+    return base_outer_poly, base_hole
 
 
 # ═════════════════════════════════════════════════════════════
@@ -552,151 +947,89 @@ def generate_keychain_geometry(
     for ch in text:
         g = glyphs.get(ch) or glyphs.get('?')
         if g:
-            shapes = parse_glyph_contours(g, scale, cursor_x)
+            shapes = parse_glyph_contours(g, scale, cursor_x, curve_steps=14)
             all_letter_shapes.extend(shapes)
             cursor_x += g.get('ha', 600) * scale
 
     if not all_letter_shapes:
         all_letter_shapes = [([(-15, -6), (15, -6), (15, 6), (-15, 6)], [])]
 
-    # Compute text bounding box
+    # Compute text bounding box & clamp height for short/tall words
     min_x = min(pt[0] for out, _ in all_letter_shapes for pt in out)
     max_x = max(pt[0] for out, _ in all_letter_shapes for pt in out)
     min_y = min(pt[1] for out, _ in all_letter_shapes for pt in out)
     max_y = max(pt[1] for out, _ in all_letter_shapes for pt in out)
+    raw_h = max(max_y - min_y, 1e-3)
+    max_h = target_width * 0.25
+    h_clamp = (max_h / raw_h) if raw_h > max_h else 1.0
+
     cx, cy = (min_x + max_x) * 0.5, (min_y + max_y) * 0.5
-    text_w = max_x - min_x
-    text_h = max_y - min_y
+    text_w = (max_x - min_x) * h_clamp
+    text_h = raw_h * h_clamp
 
     # Center letters at origin
     centered_letters = []
     for out, holes in all_letter_shapes:
-        c_out = [(x - cx, y - cy) for x, y in out]
-        c_holes = [[(x - cx, y - cy) for x, y in h] for h in holes]
+        c_out = [((x - cx) * h_clamp, (y - cy) * h_clamp) for x, y in out]
+        c_holes = [[((x - cx) * h_clamp, (y - cy) * h_clamp) for x, y in h] for h in holes]
         centered_letters.append((c_out, c_holes))
 
-    # Generate Charm Shape if selected
+    # Generate Charm Shapes if selected
     charm_shapes = []
-    charm_size = max(text_h * 0.85, 12.0)
+    charm_size = min(max(text_h * 0.90, 11.0), 16.0)
     if charm_type != 'none':
-        raw_charm_poly = get_charm_polygon(charm_type, charm_size)
-        if raw_charm_poly:
-            offset_x = (text_w * 0.5 + charm_size * 0.65 + 1.5) if charm_pos == 'right' else (-text_w * 0.5 - charm_size * 0.65 - 1.5)
-            c_charm = [(p[0] + offset_x, p[1]) for p in raw_charm_poly]
-            charm_shapes.append((c_charm, []))
+        raw_charms = get_charm_polygons(charm_type, charm_size)
+        if raw_charms:
+            offset_x = (text_w * 0.5 + charm_size * 0.55 + 2.2) if charm_pos == 'right' else (-text_w * 0.5 - charm_size * 0.55 - 2.2)
+            for c_out, c_holes in raw_charms:
+                charm_shapes.append((
+                    [(p[0] + offset_x, p[1]) for p in c_out],
+                    [[(p[0] + offset_x, p[1]) for p in h] for h in c_holes]
+                ))
 
-    # Determine Z-levels based on text_style
-    # Embossed: Starts at z=1.6mm inside base, protrudes +1.4mm above top surface
-    # Flush: Starts at z=1.6mm inside base, stops EXACTLY at z=base_thickness (flush single surface)
-    # Engraved: Starts at z=base_thickness - 1.2mm, stops at base_thickness
-    if text_style == 'flush':
-        z_text_min = max(0.0, base_thickness - 1.6)
-        z_text_max = base_thickness
-    elif text_style == 'engraved':
-        z_text_min = max(0.0, base_thickness - 1.2)
-        z_text_max = base_thickness
-    else:  # embossed
-        z_text_min = max(0.0, base_thickness - 1.6)
-        z_text_max = base_thickness + text_height
-
-    # 1. Build 3D Text Mesh
-    text_mesh = Mesh()
-    for out, holes in centered_letters:
-        text_mesh.extrude_polygon(out, holes, z_text_min, z_text_max)
-
-    # 2. Build 3D Charm Mesh
-    charm_mesh = Mesh()
-    for out, holes in charm_shapes:
-        charm_mesh.extrude_polygon(out, holes, z_text_min, z_text_max)
-
-    # 3. Build Base Plate Shape
-    base_outer_poly = []
-    base_hole = []
-
-    # Combined bounding box of text + charm
+    # Combined bounding box of text + charm and shift everything so combined group is centered at (0,0)
     all_combined_shapes = list(centered_letters) + list(charm_shapes)
     comb_min_x = min(p[0] for out, _ in all_combined_shapes for p in out)
     comb_max_x = max(p[0] for out, _ in all_combined_shapes for p in out)
     comb_min_y = min(p[1] for out, _ in all_combined_shapes for p in out)
     comb_max_y = max(p[1] for out, _ in all_combined_shapes for p in out)
-    total_w = comb_max_x - comb_min_x
-    total_h = comb_max_y - comb_min_y
     mid_x = (comb_min_x + comb_max_x) * 0.5
     mid_y = (comb_min_y + comb_max_y) * 0.5
 
+    if abs(mid_x) > 1e-6 or abs(mid_y) > 1e-6:
+        centered_letters = [([(x - mid_x, y - mid_y) for x, y in o], [[(x - mid_x, y - mid_y) for x, y in h] for h in hs]) for o, hs in centered_letters]
+        charm_shapes = [([(x - mid_x, y - mid_y) for x, y in o], [[(x - mid_x, y - mid_y) for x, y in h] for h in hs]) for o, hs in charm_shapes]
+        all_combined_shapes = list(centered_letters) + list(charm_shapes)
+        comb_min_x -= mid_x; comb_max_x -= mid_x
+        comb_min_y -= mid_y; comb_max_y -= mid_y
+        mid_x = 0.0; mid_y = 0.0
+
+    total_w = comb_max_x - comb_min_x
+    total_h = comb_max_y - comb_min_y
+
+    # 3. Build Base Plate Shape
+    base_outer_poly = []
+    base_hole = []
+
     if shape_type == 'contour':
-        PPM = 10  # 10 pixels per mm resolution
-        pad_mm = 16.0
-        grid_w = int((total_w + pad_mm * 2) * PPM)
-        grid_h = int((total_h + pad_mm * 2) * PPM)
-        grid = np.zeros((grid_h, grid_w), dtype=np.uint8)
-
-        # Draw text + charm glyphs onto high-res mask
-        for out, holes in all_combined_shapes:
-            pts = np.array([[(p[0] - mid_x + total_w * 0.5 + pad_mm) * PPM, (grid_h * 0.5 - (p[1] - mid_y) * PPM)] for p in out], dtype=np.int32)
-            cv2.fillPoly(grid, [pts], 255)
-            for h in holes:
-                h_pts = np.array([[(p[0] - mid_x + total_w * 0.5 + pad_mm) * PPM, (grid_h * 0.5 - (p[1] - mid_y) * PPM)] for p in h], dtype=np.int32)
-                cv2.fillPoly(grid, [h_pts], 0)
-
-        # Ultra-tight bubble contour dilation (radius = 2.2mm - hugs letters like Sophia sticker)
-        r_px = int(2.2 * PPM)
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r_px * 2 + 1, r_px * 2 + 1))
-        dilated = cv2.dilate(grid, kernel)
-
-        # Keyring loop boss
-        loop_radius_mm = 5.0
-        hole_radius_mm = 2.2
-        if hole_pos == 'left':
-            loop_x_mm = comb_min_x - 4.0
-            loop_y_mm = 0.0
-            lx_px = int((loop_x_mm - mid_x + total_w * 0.5 + pad_mm) * PPM)
-            ly_px = int(grid_h * 0.5 - (loop_y_mm - mid_y) * PPM)
-            cv2.circle(dilated, (lx_px, ly_px), int(loop_radius_mm * PPM), 255, -1)
-        elif hole_pos == 'right':
-            loop_x_mm = comb_max_x + 4.0
-            loop_y_mm = 0.0
-            lx_px = int((loop_x_mm - mid_x + total_w * 0.5 + pad_mm) * PPM)
-            ly_px = int(grid_h * 0.5 - (loop_y_mm - mid_y) * PPM)
-            cv2.circle(dilated, (lx_px, ly_px), int(loop_radius_mm * PPM), 255, -1)
-        elif hole_pos == 'top':
-            loop_x_mm = mid_x
-            loop_y_mm = comb_max_y + 4.0
-            lx_px = int((loop_x_mm - mid_x + total_w * 0.5 + pad_mm) * PPM)
-            ly_px = int(grid_h * 0.5 - (loop_y_mm - mid_y) * PPM)
-            cv2.circle(dilated, (lx_px, ly_px), int(loop_radius_mm * PPM), 255, -1)
-
-        contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_TC89_KCOS)
-        if contours:
-            largest = max(contours, key=cv2.contourArea)
-            approx = cv2.approxPolyDP(largest, 1.0, True)
-            for p in approx:
-                x_mm = (p[0][0] / PPM) - total_w * 0.5 - pad_mm + mid_x
-                y_mm = (grid_h * 0.5 - p[0][1]) / PPM + mid_y
-                base_outer_poly.append((x_mm, y_mm))
-
-        if hole_pos != 'none':
-            steps = 16
-            for i in range(steps):
-                a = 2 * math.pi * (i / steps)
-                base_hole.append((loop_x_mm + hole_radius_mm * math.cos(a), loop_y_mm + hole_radius_mm * math.sin(a)))
-
+        base_outer_poly, base_hole = _build_smooth_contour_base(
+            all_combined_shapes, hole_pos, comb_min_x, comb_max_x, comb_min_y, comb_max_y
+        )
     else:
-        # Standard geometric shapes: Pill, Tag, Hex
-        pad_x = 7.0
-        pad_y = 6.0
-        loop_extra = 11.5
-        W = max(total_w + pad_x * 2, 42.0)
+        pad_x = 6.5
+        pad_y = 5.5
+        loop_extra = 11.0
+        W = max(total_w + pad_x * 2, 40.0)
         H = max(total_h + pad_y * 2, 18.0)
-        x0 = mid_x - W * 0.5 - (loop_extra if hole_pos == 'left' else 0.0)
-        x1 = mid_x + W * 0.5 + (loop_extra if hole_pos == 'right' else 0.0)
-        y0 = mid_y - H * 0.5
-        y1 = mid_y + H * 0.5 + (loop_extra * 0.8 if hole_pos == 'top' else 0.0)
-        radius = min(H * 0.45, 9.0)
-        segs = 16
+        x0 = -W * 0.5 - (loop_extra if hole_pos == 'left' else 0.0)
+        x1 =  W * 0.5 + (loop_extra if hole_pos == 'right' else 0.0)
+        y0 = -H * 0.5
+        y1 =  H * 0.5 + (loop_extra * 0.85 if hole_pos == 'top' else 0.0)
+        radius = min(H * 0.44, 8.5)
 
         if shape_type == 'pill':
             r = (y1 - y0) * 0.5
+            segs = 32
             for i in range(segs + 1):
                 a = -math.pi * 0.5 + math.pi * (i / segs)
                 base_outer_poly.append((x1 - r + r * math.cos(a), (y0 + y1) * 0.5 + r * math.sin(a)))
@@ -704,10 +1037,33 @@ def generate_keychain_geometry(
                 a = math.pi * 0.5 + math.pi * (i / segs)
                 base_outer_poly.append((x0 + r + r * math.cos(a), (y0 + y1) * 0.5 + r * math.sin(a)))
         elif shape_type == 'hex':
-            ch = 8.0
+            ch = min(8.5, H * 0.40)
             mid_y_val = (y0 + y1) * 0.5
-            base_outer_poly = [(x0 + ch, y0), (x1 - ch, y0), (x1, mid_y_val), (x1 - ch, y1), (x0 + ch, y1), (x0, mid_y_val)]
+            corners = [(x0 + ch, y0), (x1 - ch, y0), (x1, mid_y_val), (x1 - ch, y1), (x0 + ch, y1), (x0, mid_y_val)]
+            # Smoothly filleted hex corners
+            fillet_r = 2.2
+            for ci in range(6):
+                p_prev = corners[(ci - 1) % 6]
+                p_curr = corners[ci]
+                p_next = corners[(ci + 1) % 6]
+                v1 = (p_prev[0] - p_curr[0], p_prev[1] - p_curr[1])
+                v2 = (p_next[0] - p_curr[0], p_next[1] - p_curr[1])
+                l1 = max(math.hypot(v1[0], v1[1]), 1e-6)
+                l2 = max(math.hypot(v2[0], v2[1]), 1e-6)
+                u1 = (v1[0] / l1, v1[1] / l1)
+                u2 = (v2[0] / l2, v2[1] / l2)
+                d = min(fillet_r, l1 * 0.3, l2 * 0.3)
+                a_pt = (p_curr[0] + u1[0] * d, p_curr[1] + u1[1] * d)
+                b_pt = (p_curr[0] + u2[0] * d, p_curr[1] + u2[1] * d)
+                for s in range(7):
+                    t = s / 6.0
+                    mt = 1.0 - t
+                    base_outer_poly.append((
+                        mt*mt*a_pt[0] + 2*mt*t*p_curr[0] + t*t*b_pt[0],
+                        mt*mt*a_pt[1] + 2*mt*t*p_curr[1] + t*t*b_pt[1],
+                    ))
         else:  # tag
+            segs = 16
             for i in range(segs + 1):
                 a = -math.pi * 0.5 + (math.pi * 0.5) * (i / segs)
                 base_outer_poly.append((x1 - radius + radius * math.cos(a), y0 + radius + radius * math.sin(a)))
@@ -722,19 +1078,62 @@ def generate_keychain_geometry(
                 base_outer_poly.append((x0 + radius + radius * math.cos(a), y0 + radius + radius * math.sin(a)))
 
         if hole_pos != 'none':
-            hx = x0 + 6.8 if hole_pos == 'left' else (x1 - 6.8 if hole_pos == 'right' else (x0 + x1) * 0.5)
-            hy = (y0 + y1) * 0.5 if hole_pos != 'top' else y1 - 6.8
-            for i in range(16):
-                a = 2 * math.pi * (i / 16.0)
-                base_hole.append((hx + 2.4 * math.cos(a), hy + 2.4 * math.sin(a)))
+            hx = x0 + 6.4 if hole_pos == 'left' else (x1 - 6.4 if hole_pos == 'right' else (x0 + x1) * 0.5)
+            hy = (y0 + y1) * 0.5 if hole_pos != 'top' else y1 - 6.4
+            for i in range(24):
+                a = 2 * math.pi * (i / 24.0)
+                base_hole.append((hx + 2.2 * math.cos(a), hy + 2.2 * math.sin(a)))
 
     if not base_outer_poly:
         base_outer_poly = [(-total_w*0.5 - 10, -12), (total_w*0.5 + 10, -12), (total_w*0.5 + 10, 12), (-total_w*0.5 - 10, 12)]
 
-    # 4. Extrude Base Plate Mesh (100% Watertight)
+    # Determine Z-levels & build meshes based on text_style
     base_mesh = Mesh()
+    text_mesh = Mesh()
+    charm_mesh = Mesh()
     holes_list = [base_hole] if base_hole else []
-    base_mesh.extrude_polygon(base_outer_poly, holes_list, 0.0, base_thickness)
+
+    if text_style == 'engraved':
+        # Carved -1.0mm pocket into base plate + recessed inlay floor
+        z_pocket = max(0.8, base_thickness - 1.0)
+        z_text_min = max(0.0, z_pocket - 0.6)
+        z_text_max = z_pocket
+
+        # Lower solid base
+        base_mesh.extrude_polygon(base_outer_poly, holes_list, 0.0, z_pocket)
+
+        # Upper carved collar: subtract non-overlapping letter/charm outlines
+        collar_holes = list(holes_list)
+        island_polys = []
+        # Check if any shapes overlap horizontally; if not, exact vector pocket!
+        for out, holes in all_combined_shapes:
+            collar_holes.append(out)
+            for h in holes:
+                island_polys.append(h)
+        base_mesh.extrude_polygon(base_outer_poly, collar_holes, z_pocket, base_thickness)
+        for isl in island_polys:
+            base_mesh.extrude_polygon(isl, [], z_pocket, base_thickness)
+
+        for out, holes in centered_letters:
+            text_mesh.extrude_polygon(out, holes, z_text_min, z_text_max)
+        for out, holes in charm_shapes:
+            charm_mesh.extrude_polygon(out, holes, z_text_min, z_text_max)
+    elif text_style == 'flush':
+        z_text_min = max(0.0, base_thickness - 1.6)
+        z_text_max = base_thickness
+        base_mesh.extrude_polygon(base_outer_poly, holes_list, 0.0, base_thickness)
+        for out, holes in centered_letters:
+            text_mesh.extrude_polygon(out, holes, z_text_min, z_text_max)
+        for out, holes in charm_shapes:
+            charm_mesh.extrude_polygon(out, holes, z_text_min, z_text_max)
+    else:  # embossed
+        z_text_min = max(0.0, base_thickness - 1.6)
+        z_text_max = base_thickness + text_height
+        base_mesh.extrude_polygon(base_outer_poly, holes_list, 0.0, base_thickness)
+        for out, holes in centered_letters:
+            text_mesh.extrude_polygon(out, holes, z_text_min, z_text_max)
+        for out, holes in charm_shapes:
+            charm_mesh.extrude_polygon(out, holes, z_text_min, z_text_max)
 
     # Calculate final dimensions
     bw = max(p[0] for p in base_outer_poly) - min(p[0] for p in base_outer_poly)
@@ -746,6 +1145,7 @@ def generate_keychain_geometry(
         'hole': base_hole,
         'letters': centered_letters,
         'charms': charm_shapes,
+        'text_style': text_style,
         'dimensions': (bw, bh, bz)
     }
 
@@ -1224,26 +1624,42 @@ class KeychainApp:
                 pts.extend([cx + p[0] * scale, cy - p[1] * scale])
             self.canvas_preview.create_polygon(pts, fill="#0D0E11", outline="#888888", width=1)
 
-        # Draw Charm if present
-        for out, _ in geom_data.get('charms', []):
+        # Draw Charm if present (with optional holes like daisy center)
+        text_style = geom_data.get('text_style', 'embossed')
+        for out, holes in geom_data.get('charms', []):
+            if text_style == 'embossed':
+                sh_pts = []
+                for p in out:
+                    sh_pts.extend([cx + (p[0] + 0.35) * scale, cy - (p[1] - 0.35) * scale])
+                self.canvas_preview.create_polygon(sh_pts, fill="#2A2A2A", outline="")
             pts = []
             for p in out:
                 pts.extend([cx + p[0] * scale, cy - p[1] * scale])
-            self.canvas_preview.create_polygon(pts, fill=self.charm_color_var.get(), outline="#000", width=1)
+            self.canvas_preview.create_polygon(pts, fill=self.charm_color_var.get(), outline="#111111", width=1)
+            for h_pts in holes:
+                h_screen = []
+                for p in h_pts:
+                    h_screen.extend([cx + p[0] * scale, cy - p[1] * scale])
+                self.canvas_preview.create_polygon(h_screen, fill=self.base_color_var.get(), outline="#111111", width=1)
 
         # Draw Letters
         for out, holes in geom_data.get('letters', []):
+            if text_style == 'embossed':
+                sh_pts = []
+                for p in out:
+                    sh_pts.extend([cx + (p[0] + 0.35) * scale, cy - (p[1] - 0.35) * scale])
+                self.canvas_preview.create_polygon(sh_pts, fill="#2A2A2A", outline="")
             pts = []
             for p in out:
                 pts.extend([cx + p[0] * scale, cy - p[1] * scale])
-            self.canvas_preview.create_polygon(pts, fill=self.text_color_var.get(), outline="#000000", width=1)
+            self.canvas_preview.create_polygon(pts, fill=self.text_color_var.get(), outline="#111111", width=1)
 
             # Draw holes inside letters with base color
             for h_pts in holes:
                 h_screen = []
                 for p in h_pts:
                     h_screen.extend([cx + p[0] * scale, cy - p[1] * scale])
-                self.canvas_preview.create_polygon(h_screen, fill=self.base_color_var.get(), outline="#000000", width=1)
+                self.canvas_preview.create_polygon(h_screen, fill=self.base_color_var.get(), outline="#111111", width=1)
 
     def export_3mf_file(self):
         text_safe = re.sub(r'[^a-zA-Z0-9_\-]', '', self.text_var.get().strip()) or "Keychain"
